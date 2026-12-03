@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>Ménage — Immeuble 19</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Sora:wght@300;400;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <style>
   :root {
     --bg: #f5f3ee; --surface: #ffffff; --surface2: #f0ede6;
@@ -97,6 +99,10 @@
   .modal-btns button { flex: 1; padding: 10px; border-radius: 8px; font-family: var(--font-main); font-size: 13px; font-weight: 500; cursor: pointer; }
   .btn-cancel-modal { background: var(--surface2); border: 1px solid var(--border); color: var(--text2); }
   .btn-confirm-modal { background: var(--text); border: 1px solid var(--text); color: #fff; }
+  .pdf-bar { display: none; align-items: center; gap: 6px; margin-top: 0.4rem; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 7px 9px; font-size: 11px; color: var(--text2); flex-wrap: wrap; }
+  .pdf-bar.visible { display: flex; }
+  .pdf-bar select { font-family: var(--font-main); font-size: 12px; padding: 5px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); }
+  .pdf-bar .btn { margin-left: auto; background: var(--green); border-color: var(--green); color: #fff; font-weight: 600; padding: 6px 10px; }
 </style>
 </head>
 <body>
@@ -142,6 +148,11 @@
       <div class="legend-item"><div class="ldot" style="border:1.5px solid var(--border)"></div>Non payé</div>
       <span class="last-upd" id="last-update"></span>
     </div>
+  </div>
+  <div class="pdf-bar" id="pdf-bar">
+    <label for="pdf-month">PDF arrêté à fin</label>
+    <select id="pdf-month"></select>
+    <button class="btn" onclick="makePdf()">Télécharger le PDF</button>
   </div>
 </main>
 
@@ -359,6 +370,7 @@ function confirmLogin() {
     document.getElementById('admin-btn').textContent = 'Déconnexion';
     document.getElementById('admin-btn').classList.add('danger');
     document.getElementById('admin-indicator').classList.add('visible');
+    document.getElementById('pdf-bar').classList.add('visible');
     buildTable();
   } else {
     document.getElementById('pwd-input').classList.add('error');
@@ -372,6 +384,7 @@ function logout() {
   document.getElementById('admin-btn').textContent = 'Connexion admin';
   document.getElementById('admin-btn').classList.remove('danger');
   document.getElementById('admin-indicator').classList.remove('visible');
+  document.getElementById('pdf-bar').classList.remove('visible');
   buildTable();
 }
 document.getElementById('modal').addEventListener('click', function(e) { if(e.target===this) closeModal(); });
@@ -390,6 +403,60 @@ setInterval(async () => {
     setSyncStatus('ok', 'Synchronisé');
   } catch(e) {}
 }, 90000);
+
+// ── PDF (arrêté à la fin du mois choisi) ──────────────────────
+const MONTHS_LONG = ["mai","juin","juillet","août","septembre","octobre","novembre","décembre"];
+(function fillPdfMonths() {
+  const sel = document.getElementById('pdf-month');
+  sel.innerHTML = MONTHS_LONG.map((m,i) => `<option value="${i}">${m} 2026</option>`).join('');
+  const now = new Date();
+  let i = now.getFullYear() === 2026 ? now.getMonth() - 4 : (now.getFullYear() > 2026 ? 7 : 0);
+  sel.value = String(Math.min(7, Math.max(0, i)));
+})();
+function makePdf() {
+  const last = Number(document.getElementById('pdf-month').value);   // index du dernier mois inclus
+  const keys = MONTH_KEYS.slice(0, last + 1);
+  const mNum = last + 5;                                               // mai = 5
+  const lastDay = new Date(2026, mNum, 0).getDate();
+  const dateTxt = String(lastDay).padStart(2,'0') + '/' + String(mNum).padStart(2,'0') + '/2026';
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit:'mm', format:'a4' });
+  const W = 210, M = 14, green = [45,106,79], ink = [26,25,22], grey = [107,103,96];
+  doc.setFont('helvetica','bold'); doc.setFontSize(16); doc.setTextColor(...ink);
+  doc.text('Ménage - Immeuble 19', M, 18);
+  doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(...grey);
+  doc.text('Suivi des paiements 2026   |   Situation au ' + dateTxt, M, 24);
+  doc.setFillColor(...green); doc.roundedRect(M, 29, W-2*M, 12, 2, 2, 'F');
+  doc.setTextColor(255,255,255); doc.setFontSize(10); doc.text('Mensualité', W/2 - 2, 37, { align:'right' });
+  doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.text('40 Dhs', W/2 + 2, 37.4);
+  const body = APTS.map(a => [a, ...keys.map(k => paid[cellKey(a,k)] ? 'ok' : '')]);
+  body.push(['Total payé', ...keys.map(k => APTS.filter(a => !!paid[cellKey(a,k)]).length + '/' + APTS.length)]);
+  doc.autoTable({
+    startY: 47, margin:{ left:M, right:M }, theme:'grid',
+    head: [['Appart', ...keys.map((k,i) => MONTHS_FULL[i])]],
+    body,
+    headStyles: { fillColor:[240,237,230], textColor:ink, fontStyle:'bold', fontSize:8.5, halign:'center' },
+    styles: { fontSize:8.5, halign:'center', cellPadding:2, lineColor:[221,217,208], lineWidth:0.15, textColor:ink, minCellHeight:7.5 },
+    columnStyles: { 0:{ halign:'left', fontStyle:'bold', cellWidth:24 } },
+    didParseCell: h => {
+      if (h.section !== 'body') return;
+      if (h.row.index === APTS.length) { h.cell.styles.fillColor = [240,237,230]; h.cell.styles.fontStyle = 'bold'; return; }
+      if (h.column.index > 0 && h.cell.raw === 'ok') { h.cell.text = ['']; h.cell.styles.fillColor = [216,243,220]; }
+    },
+    didDrawCell: h => {
+      if (h.section !== 'body' || h.column.index === 0 || h.cell.raw !== 'ok' || h.row.index === APTS.length) return;
+      const cx = h.cell.x + h.cell.width/2, cy = h.cell.y + h.cell.height/2;
+      doc.setDrawColor(...green); doc.setLineWidth(0.6); doc.setLineCap('round'); doc.setLineJoin('round');
+      doc.lines([[1.2,1.2],[2.4,-2.6]], cx-1.8, cy);
+    }
+  });
+  const y = doc.lastAutoTable.finalY + 6;
+  doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(...grey);
+  doc.setFillColor(216,243,220); doc.rect(M, y-2.6, 3, 3, 'F'); doc.text('Payé', M+5, y);
+  doc.text('Case vide : non payé', M+20, y);
+  doc.setFontSize(7.5); doc.text('Immeuble 19 - Suivi ménage', W/2, 290, { align:'center' });
+  doc.save('Menage_Immeuble19_' + dateTxt.replace(/\//g,'-') + '.pdf');
+}
 
 // ── INIT ──────────────────────────────────────────────────────
 loadFromCloud();

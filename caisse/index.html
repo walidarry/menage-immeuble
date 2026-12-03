@@ -356,19 +356,19 @@ function catOf(d) {
 function catLabel(id) { const c = data.categories.find(x => x.id === id); return c ? c.label : ''; }
 
 // Liste des mois affichés : du premier mois jusqu'au mois en cours (ou au dernier mois payé d'avance)
+// pdfAsOf : quand un PDF est fait pour un mois passé, tout est calculé comme à la fin de ce mois
+let pdfAsOf = null;
+function nowMonth() { return pdfAsOf || curMonth(); }
 function monthKeys() {
   const [sy, sm] = data.startMonth.split('-').map(Number);
-  const now = new Date();
-  let end = now.getFullYear()*12 + now.getMonth();
+  let end = mIdx(nowMonth());
   data.encaissements.forEach(e => { end = Math.max(end, mIdx(moisOf(e))); });
   const keys = [];
   for (let i = sy*12 + sm - 1; i <= end; i++) keys.push(Math.floor(i/12) + '-' + String(i%12 + 1).padStart(2,'0'));
   return keys;
 }
 function monthsDue() {
-  const [sy, sm] = data.startMonth.split('-').map(Number);
-  const now = new Date();
-  return Math.max(0, (now.getFullYear()-sy)*12 + (now.getMonth()+1 - sm) + 1);
+  return Math.max(0, mIdx(nowMonth()) - mIdx(data.startMonth) + 1);
 }
 function mLabel(k, short) { const [y,m] = k.split('-').map(Number); return short ? MOIS_COURT[m-1] + ' ' + String(y).slice(2) : MOIS[m-1] + ' ' + y; }
 function cellAmount(apt, mk) { return sum(data.encaissements.filter(e => Number(e.apt) === apt && moisOf(e) === mk)); }
@@ -400,7 +400,10 @@ function totals(mk) {
 function shiftMonth(n) {
   const k = addM(viewMonth(), n);
   if (k < firstDataMonth() || k > curMonth()) return;
-  selMonth = (k === curMonth()) ? null : k; render();
+  selMonth = (k === curMonth()) ? null : k;
+  if (openMonths) openMonths.add(k);
+  openEncMonths.add(k);
+  render();
 }
 const CHEVRON = '<span class="arrow"><svg viewBox="0 0 8 8" fill="none"><path d="M3 1.5L5.5 4L3 6.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
 let openMonths = null;
@@ -780,6 +783,20 @@ function pdfText(doc, txt, x, y, opt) {
 }
 
 function makePdf() {
+  // Mois passé affiché : le PDF est fait comme s'il avait été téléchargé le dernier jour de ce mois
+  const vm = viewMonth();
+  if (vm < curMonth()) {
+    const [y, m] = vm.split('-').map(Number);
+    const lastIso = vm + '-' + String(new Date(y, m, 0).getDate()).padStart(2,'0');
+    const saved = data;
+    data = { ...data,
+      encaissements: data.encaissements.filter(e => e.date <= lastIso),
+      depenses: data.depenses.filter(d => d.date <= lastIso) };
+    pdfAsOf = vm;
+    try { buildPdf(lastIso); } finally { data = saved; pdfAsOf = null; }
+  } else buildPdf(todayIso());
+}
+function buildPdf(fileIso) {
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const W = 210, M = 12;
@@ -913,7 +930,7 @@ function makePdf() {
     doc.setPage(i); doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor(...grey);
     doc.text('Immeuble 19 - Caisse de l\'immeuble (v7)' + (n>1 ? '   |   Page ' + i + '/' + n : ''), W/2, 290, { align:'center' });
   }
-  const d = todayIso().split('-');
+  const d = fileIso.split('-');
   doc.save('Caisse_Immeuble19_' + d[2] + '-' + d[1] + '-' + d[0] + '.pdf');
 }
 
